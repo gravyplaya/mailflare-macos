@@ -1512,7 +1512,7 @@ final class MailStore {
 		case .allTrash: role(of: m) == "trash" && inScope(m)
 		case .allArchive: role(of: m) == "archive" && inScope(m)
 		case .flagged: m.flagged && inScope(m)
-		case .mailbox(let id): m.mailboxId == id
+		case .mailbox(let id): m.mailboxIds.contains(id) || m.mailboxId == id
 		case .vips: vips.contains(m.fromEmail.lowercased()) && inScope(m)
 		case .remindMe: reminders[m.id] != nil && inScope(m)
 		case .smartToday: role(of: m) == "inbox" && CustomTab.today.matches(m) && inScope(m)
@@ -1668,7 +1668,7 @@ final class MailStore {
 		for (id, old) in opened {
 			let (account, raw) = owner(of: id)
 			guard !listed.contains(id), let now = try? core.messageSummary(accountId: account, messageId: raw),
-				  now.seen, now.mailboxId == old.mailboxId else { opened[id] = nil; continue }
+				  now.seen, now.mailboxId == old.mailboxId, now.mailboxIds == old.mailboxIds else { opened[id] = nil; continue }
 			// Shown as it is now (read), so the row loses its unread mark but stays where it was.
 			var kept = now
 			kept.id = id
@@ -1699,7 +1699,9 @@ final class MailStore {
 			case .flagged: return m.flagged
 			case .smartToday: return box.role == "inbox" && CustomTab.today.matches(m)
 			case .customTab(let id): return box.role == "inbox" && (customTab(id)?.matches(m) ?? false)
-			case .mailbox(let id): return ViewMessageID.split(id).message == m.mailboxId
+			case .mailbox(let id):
+				let target = ViewMessageID.split(id).message
+				return m.mailboxIds.contains(target) || m.mailboxId == target
 			case .vips, .remindMe: return false
 			}
 		}
@@ -2085,16 +2087,18 @@ final class MailStore {
 	/// one address. A folder that already holds them all is left out.
 	func moveTargets(for ids: [String]) -> [Mailbox] {
 		var owners = Set<[String]>()
-		var current = Set<String>()
+		var common: Set<String>?
 		for message in messages where ids.contains(message.id) {
 			let account = owner(of: message.id).account
 			guard let parent = mailboxes(of: account).first(where: { $0.id == message.mailboxId })?.parentId else { return [] }
 			owners.insert([account, parent])
-			current.insert(message.mailboxId)
+			let memberships = Set(message.mailboxIds.isEmpty ? [message.mailboxId] : message.mailboxIds)
+			common = common.map { $0.intersection(memberships) } ?? memberships
 		}
 		guard owners.count == 1, let found = owners.first else { return [] }
+		let alreadyInAll = common ?? []
 		return customFolders(of: found[0])
-			.filter { $0.parentId == found[1] && !$0.id.hasPrefix(Self.pendingPrefix) && !(current.count == 1 && current.contains($0.id)) }
+			.filter { $0.parentId == found[1] && !$0.id.hasPrefix(Self.pendingPrefix) && !alreadyInAll.contains($0.id) }
 	}
 
 	// MARK: Conversation
